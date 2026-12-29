@@ -16,6 +16,7 @@
     "@mui/material": "^9.4.0",
     "@vitejs/plugin-react": "latest",
     "chart.js": "latest",
+    "pdfjs-dist": "^6.5.438",
     "react": "latest",
     "react-chartjs-2": "latest",
     "react-dom": "latest",

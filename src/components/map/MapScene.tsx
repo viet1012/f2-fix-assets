@@ -234,6 +234,7 @@ export function MapScene({ lang, title, imageData, imgW, imgH, rotationDeg = 0, 
     let dragged = false
     const onDown = (e: PointerEvent) => {
       if (e.button !== 0 || e.pointerType !== 'mouse') return // touch already pans natively
+      if (e.target instanceof Element && e.target.closest('.map-no-pan')) return // dragged on its own (editor)
       const box = el.getBoundingClientRect()
       const onScrollbar = el.clientWidth > 0 && (e.clientX > box.left + el.clientWidth || e.clientY > box.top + el.clientHeight)
       if (!onScrollbar) press = { x: e.clientX, y: e.clientY, left: el.scrollLeft, top: el.scrollTop }

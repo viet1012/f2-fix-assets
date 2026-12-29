@@ -10,6 +10,7 @@ import { DashboardControls } from './components/dashboard/DashboardControls'
 import { OverviewTab } from './components/overview/OverviewTab'
 import { useAssetFilters } from './hooks/useAssetFilters'
 import { useFixedAssets } from './hooks/useFixedAssets'
+import { MapLayoutsProvider } from './hooks/MapLayoutsProvider'
 import { useLanguage } from './hooks/useLanguage'
 import { useThemeMode } from './hooks/useThemeMode'
 import { AppLayout } from './layout/AppLayout'
@@ -96,7 +97,7 @@ function AuthGate() {
   const { lang, setLang } = useLanguage('vi')
   const auth = useAuth()
   const shell = { lang, setLang, mode, toggleMode }
-  if (auth.status === 'authenticated' && auth.account) return <Dashboard {...shell} account={auth.account} onLogout={auth.logout} />
+  if (auth.status === 'authenticated' && auth.account) return <MapLayoutsProvider><Dashboard {...shell} account={auth.account} onLogout={auth.logout} /></MapLayoutsProvider>
   return (
     <AppLayout mode={mode} header={null}>
       {auth.status === 'checking' ? (

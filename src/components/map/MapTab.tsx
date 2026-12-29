@@ -1,20 +1,26 @@
 import { Autocomplete, Box, Button, Card, Chip, FormControlLabel, IconButton, Popover, Stack, Switch, Tab, Tabs, TextField, Tooltip, Typography } from '@mui/material'
 import FullscreenExitRounded from '@mui/icons-material/FullscreenExitRounded'
 import FullscreenRounded from '@mui/icons-material/FullscreenRounded'
+import EditOutlined from '@mui/icons-material/EditOutlined'
 import InfoOutlined from '@mui/icons-material/InfoOutlined'
-import { useEffect, useMemo, useRef, useState } from 'react'
-import { machinesOnLayout } from '../../data/machinePositions'
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { FLOORS, MAP_DIV, MAP_FACTORY, ZONE_INDEX } from '../../data/mapData'
+import { useMapLayouts } from '../../hooks/mapLayoutsContext'
+import { useCurrentLayouts } from '../../hooks/useCurrentLayouts'
 import { useFillHeight } from '../../hooks/useFillHeight'
 import type { FixedAsset, Lang } from '../../types/fixedAsset'
 import { uniq } from '../../utils/fixedAsset'
 import { assetsByMachine } from '../../utils/machinePosition'
 import { assetLayoutId, matchesZoneNormalized, normalize, rowsForLayout } from '../../utils/zone'
+import { LoadingState } from '../common/States'
 import { FloorMap, MACHINE_COLORS, type MapMachine, type MapZone } from './FloorMap'
 import { MachineDetailPanel } from './MachineDetailPanel'
 import { ZoneDetailPanel } from './ZoneDetailPanel'
 import { density } from '../../theme/density'
 import { glassFilterControls, glassFilterReset, glassPopover, glassTabs } from '../../theme/liquidGlass'
+
+/** Only section PE IT opens it. */
+const MapEditor = lazy(() => import('./MapEditor'))
 
 function LegendDot({ color, label, ring = false }: { color: string; label: string; ring?: boolean }) {
   return (
@@ -29,7 +35,14 @@ function LegendDot({ color, label, ring = false }: { color: string; label: strin
 const BOTTOM_GAP = 12
 const MIN_HEIGHT = 420
 
-export default function MapTab({ rows, lang }: { rows: FixedAsset[]; lang: Lang }) {
+export default function MapTab(props: { rows: FixedAsset[]; lang: Lang }) {
+  const { status } = useMapLayouts()
+  // Until the saved map is known: the one built into the app could show machines at an old place.
+  if (status === 'idle' || status === 'loading') return <LoadingState label={props.lang === 'vi' ? 'Đang tải sơ đồ...' : 'Loading the map...'} />
+  return <MapWorkspace {...props} />
+}
+
+function MapWorkspace({ rows, lang }: { rows: FixedAsset[]; lang: Lang }) {
   const vi = lang === 'vi'
   const [floorIndex, setFloorIndex] = useState(0)
   const [pic, setPic] = useState('')
@@ -39,6 +52,9 @@ export default function MapTab({ rows, lang }: { rows: FixedAsset[]; lang: Lang 
   const [showZones, setShowZones] = useState(true)
   const [legendAnchor, setLegendAnchor] = useState<HTMLElement | null>(null)
   const [fullscreen, setFullscreen] = useState(false)
+  const [editing, setEditing] = useState(false)
+  const { status: savedStatus, canEdit, byId, load } = useMapLayouts()
+  const { layouts, machinesOf } = useCurrentLayouts()
   const gridRef = useRef<HTMLDivElement>(null)
   const fillHeight = useFillHeight(gridRef, BOTTOM_GAP, MIN_HEIGHT)
   // Full screen: Esc leaves it (menus and popovers stop their own Esc first); the page behind does not scroll.
@@ -60,7 +76,7 @@ export default function MapTab({ rows, lang }: { rows: FixedAsset[]; lang: Lang 
     [rows],
   )
   const pics = useMemo(() => uniq(base.map((r) => r.pic)), [base])
-  const floor = FLOORS[floorIndex]
+  const floor = layouts[floorIndex]
   // Place assets by zone (ZONE_INDEX), not by `floor`, so rows whose floor disagrees with the drawing still show up.
   const { visible, mismatched } = useMemo(() => {
     const scoped = rowsForLayout(base, floor, ZONE_INDEX)
@@ -75,11 +91,14 @@ export default function MapTab({ rows, lang }: { rows: FixedAsset[]; lang: Lang 
   )
   // Matched against every filtered row (not only this layout's), so a machine recorded in another zone is still found.
   const machineAssets = useMemo(() => assetsByMachine(pic ? rows.filter((r) => r.pic === pic) : rows), [rows, pic])
-  const drawn = machinesOnLayout(floor.id)
+  const drawn = machinesOf(floor.id)
+  const lastEdit = byId.get(floor.id)
   const machines: MapMachine[] = useMemo(
     () => drawn.map((m) => ({ ...m, name: machineAssets.get(m.code)?.[0].name, matched: machineAssets.has(m.code) })),
     [drawn, machineAssets],
   )
+  /** Main machine codes of the data (accessories share the machine's spot), offered by the editor. */
+  const assetCodes = useMemo(() => (editing ? [...assetsByMachine(base).keys()].sort((a, b) => a.localeCompare(b, undefined, { numeric: true })) : []), [editing, base])
   const drawnCodes = useMemo(() => new Set(drawn.map((m) => m.code)), [drawn])
   const matchedCount = machines.filter((m) => m.matched).length
   const machineRows = machineAssets.get(machine) ?? []
@@ -130,7 +149,15 @@ export default function MapTab({ rows, lang }: { rows: FixedAsset[]; lang: Lang 
             <Chip size="small" color="info" variant="outlined" tabIndex={0} label={vi ? `${mismatched.length} lệch tầng` : `${mismatched.length} floor mismatch`} />
           </Tooltip>
         )}
+        {savedStatus === 'error' && (
+          <Tooltip title={vi ? 'Không tải được các thay đổi mới nhất từ server; đang hiện sơ đồ có sẵn trong app. Bấm để tải lại.' : 'The latest changes could not be loaded from the server; showing the map built into the app. Click to retry.'}>
+            <Chip size="small" color="warning" variant="outlined" onClick={() => { load().catch(() => {}) }} label={vi ? 'Sơ đồ gốc' : 'Built-in map'} />
+          </Tooltip>
+        )}
         <Box sx={{ flex: 1 }} />
+        {canEdit && (
+          <Button size="small" variant="outlined" startIcon={<EditOutlined />} onClick={() => { setMachine(''); setEditing(true) }}>{vi ? 'Chỉnh sửa' : 'Edit'}</Button>
+        )}
         {drawn.length > 0 && (
           <Stack direction="row" sx={{ '& .MuiFormControlLabel-label': { fontSize: '0.8125rem' }, '& .MuiFormControlLabel-root:last-of-type': { mr: 0 } }}>
             <FormControlLabel control={<Switch size="small" checked={showMachines} onChange={(_, on) => { setShowMachines(on); if (!on) setMachine('') }} />} label={vi ? 'Vị trí máy' : 'Machines'} />
@@ -172,6 +199,11 @@ export default function MapTab({ rows, lang }: { rows: FixedAsset[]; lang: Lang 
             <Typography variant="caption" color="text.secondary">
               {vi ? 'Lăn chuột để zoom, giữ chuột kéo để di chuyển.' : 'Scroll to zoom, drag to pan.'}
             </Typography>
+            {lastEdit?.updatedAt && (
+              <Typography variant="caption" color="text.secondary">
+                {vi ? 'Sơ đồ sửa lần cuối' : 'Map last edited'}: {lastEdit.updatedByName ?? lastEdit.updatedBy}, {new Date(lastEdit.updatedAt).toLocaleString(vi ? 'vi-VN' : 'en-GB', { dateStyle: 'short', timeStyle: 'short' })}
+              </Typography>
+            )}
           </Stack>
         </Popover>
       </Stack>
@@ -194,8 +226,8 @@ export default function MapTab({ rows, lang }: { rows: FixedAsset[]; lang: Lang 
             imgW={floor.imgW}
             imgH={floor.imgH}
             zones={drawn.length > 0 && !showZones ? [] : zones}
-            areas={'areas' in floor ? floor.areas : undefined}
-            rotationDeg={'rotationDeg' in floor ? floor.rotationDeg : undefined}
+            areas={floor.areas}
+            rotationDeg={floor.rotationDeg}
             selectedZone={zone}
             onSelectZone={selectZone}
             machines={showMachines ? machines : undefined}
@@ -225,6 +257,11 @@ export default function MapTab({ rows, lang }: { rows: FixedAsset[]; lang: Lang 
           )}
         </Card>
       </Box>
+      {editing && (
+        <Suspense fallback={null}>
+          <MapEditor lang={lang} layoutId={floor.id} assetCodes={assetCodes} onClose={() => setEditing(false)} />
+        </Suspense>
+      )}
     </Stack>
   )
 }

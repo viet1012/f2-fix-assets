@@ -31,17 +31,16 @@ import { useEffect, useRef, useState } from 'react'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { CSS2DObject, CSS2DRenderer } from 'three/examples/jsm/renderers/CSS2DRenderer.js'
-import type { FLOORS, LayoutId, MapArea } from '../../data/mapData'
+import type { LayoutId, MapArea } from '../../data/mapData'
 import { tokens, zonePalette } from '../../theme/palette'
 import type { Lang } from '../../types/fixedAsset'
 import type { AssetLocation } from '../../types/location'
 import type { RelocationTarget } from '../../types/relocation'
 import { groupByLayoutZone, movers, rowFac, targetFac, type RelocationContext } from '../../utils/relocation'
 import { majorZone } from '../../utils/zone'
-import { AMBER, FOCUS } from './RelocationFloorMap'
+import { AMBER, FOCUS, type RelocationLayout as Layout } from './RelocationFloorMap'
 import { RouteLine, type Route } from './TargetLocationSelect'
 
-type Layout = (typeof FLOORS)[number]
 type Pct = { x: number; y: number }
 /** src/data/geometry3d/<layoutId>.json (scripts/make3dMaps.py --export-geometry): % of the original image. */
 interface Geometry3D {
@@ -178,7 +177,7 @@ function chip(text: string, style: Partial<CSSStyleDeclaration>, font: string, c
 
 function applyRotation(group: THREE.Object3D, layout: Layout) {
   // Mold: the drawing is shown turned clockwise (rotationDeg); seen from above that is negative about +y.
-  if ('rotationDeg' in layout) group.rotation.y = -(layout.rotationDeg * Math.PI) / 180
+  if (layout.rotationDeg) group.rotation.y = -(layout.rotationDeg * Math.PI) / 180
 }
 
 /** CSS2DRenderer keeps a label's element until that label itself is removed: detach and drop every one under `root`. */
@@ -224,7 +223,8 @@ function buildBase(layout: Layout, geo: Geometry3D | null, onTexture: () => void
     base.receiveShadow = true
     group.add(base)
   }
-  if (geo?.walls.length) {
+  // The walls were traced from the built-in drawing: not raised over a background changed in the app.
+  if (geo?.walls.length && layout.imageData3d) {
     const walls = new THREE.InstancedMesh(
       new THREE.BoxGeometry(1, 1, 1),
       new THREE.MeshStandardMaterial({ color: '#cbd5e1', transparent: true, opacity: 0.7 }),

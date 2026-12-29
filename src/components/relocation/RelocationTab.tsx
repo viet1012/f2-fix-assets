@@ -2,6 +2,7 @@ import { alpha, Alert, Box, Button, ButtonBase, Dialog, DialogActions, DialogCon
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react'
 import { facLabel } from '../../config/relocation'
 import { FLOORS, ZONE_INDEX, type LayoutId } from '../../data/mapData'
+import { useCurrentLayouts } from '../../hooks/useCurrentLayouts'
 import { useAssetsWithLocation, useLocations } from '../../hooks/useLocations'
 import { useMapViewSettings } from '../../hooks/useMapViewSettings'
 import { useRelocationDraft } from '../../hooks/useRelocationDraft'
@@ -250,7 +251,8 @@ function RelocationWorkspace({ lang, account, rows, locations }: { lang: Lang; a
   const catalog = useMemo(() => buildLocationCatalog(locations, ZONE_INDEX), [locations])
   const zoneCount = catalog.count
   // Buildings come from the API fac of each zone.
-  const ctx: RelocationContext = useMemo(() => ({ layouts: FLOORS, index: ZONE_INDEX, zoneFac: catalog.fac }), [catalog])
+  const { layouts } = useCurrentLayouts()
+  const ctx: RelocationContext = useMemo(() => ({ layouts, index: ZONE_INDEX, zoneFac: catalog.fac }), [catalog, layouts])
   const isOutside = useCallback((row: AssetLocation) => isOutsideAsset(row, catalog), [catalog])
   const facOf = useCallback((row: AssetLocation) => rowFac(row, ctx), [ctx])
   // Browse by zone: machines are where they are now (Outside excluded: nothing there can be picked).
@@ -491,7 +493,7 @@ function RelocationWorkspace({ lang, account, rows, locations }: { lang: Lang; a
     scrollToCard([pickBox, destBox, formBox][n - 1].current)
   }
 
-  const layoutOf = (id: LayoutId | null) => FLOORS.find((l) => l.id === id)
+  const layoutOf = (id: LayoutId | null) => layouts.find((l) => l.id === id)
   const beforeLayoutId = viewBefore ?? draft.activeBeforeLayout
   const beforeLayout = layoutOf(beforeLayoutId)
   const beforeTabs = viewBefore && !draft.beforeLayouts.includes(viewBefore) ? [...draft.beforeLayouts, viewBefore] : draft.beforeLayouts
@@ -633,7 +635,7 @@ function RelocationWorkspace({ lang, account, rows, locations }: { lang: Lang; a
       if (!pngs.current.has(r.id)) {
         const snapshot = await getRequest(r.id)
         const names = new Map(snapshot.items.map((i) => [i.code, byCode.get(i.code)?.name ?? null] as const))
-        exportInputs.current.set(r.id, snapshotExportInput(snapshot, { lang, layouts: FLOORS, ctx, names }))
+        exportInputs.current.set(r.id, snapshotExportInput(snapshot, { lang, layouts, ctx, names }))
       }
       await uploadDrawing(r.id, await pngOf(r.id))
     } catch (e) {
@@ -849,7 +851,7 @@ function RelocationWorkspace({ lang, account, rows, locations }: { lang: Lang; a
         <TargetLocationSelect
           ref={targetSelect}
           lang={lang}
-          layouts={FLOORS}
+          layouts={layouts}
           layoutId={afterLayoutId}
           target={draft.target}
           catalog={catalog}
@@ -872,7 +874,7 @@ function RelocationWorkspace({ lang, account, rows, locations }: { lang: Lang; a
             lang={lang}
             open
             onClose={() => setOpen3d(false)}
-            layouts={FLOORS}
+            layouts={layouts}
             initialLayoutId={afterLayoutId ?? beforeLayoutId ?? FLOORS[0].id}
             zoneCount={zoneCount}
             rows={draft.selectedRows}
