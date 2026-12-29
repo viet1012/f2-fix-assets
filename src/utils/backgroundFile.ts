@@ -19,6 +19,9 @@ const PDF_SIDE = 5000
 /** Long side of the stored image, px (a whole multiple of the frame, like the built-in images). */
 const OUTPUT_SIDE = 3600
 
+/** Largest image the server takes. Photos and scans can get there; line drawings stay far below. */
+const MAX_BYTES = 15 * 1024 * 1024
+
 const toBlob = (canvas: HTMLCanvasElement) =>
   new Promise<Blob>((resolve, reject) => canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('PNG'))), 'image/png'))
 
@@ -77,9 +80,15 @@ export function thickenLines(data: Uint8ClampedArray, width: number, height: num
 
 export const outputScale = ({ imgW, imgH }: ImageSize) => Math.min(4, Math.max(2, Math.round(OUTPUT_SIDE / Math.max(imgW, imgH))))
 
-/** Draws the source on the layout frame (`matrix`: source px -> frame px) as the PNG to store. */
+/** Draws the source on the layout frame (`matrix`: source px -> frame px) as the PNG to store, smaller when it would be too big to save. */
 export async function renderBackground(source: BackgroundSource, matrix: Matrix, size: ImageSize): Promise<Blob> {
-  const k = outputScale(size)
+  for (let k = outputScale(size); ; k--) {
+    const png = await renderAt(source, matrix, size, k)
+    if (png.size <= MAX_BYTES || k === 1) return png
+  }
+}
+
+function renderAt(source: BackgroundSource, matrix: Matrix, size: ImageSize, k: number): Promise<Blob> {
   const { canvas, ctx } = newCanvas(size.imgW * k, size.imgH * k)
   ctx.imageSmoothingEnabled = true
   ctx.imageSmoothingQuality = 'high'

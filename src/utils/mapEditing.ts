@@ -199,4 +199,19 @@ export function sameFrame(w: number, h: number, { imgW, imgH }: ImageSize, rotat
   return null
 }
 
+/** Long side of the frame of a layout added in the app, px (like the built-in ones); its short side must stay usable. */
+const FRAME_SIDE = 1200
+const MIN_FRAME_SIDE = 150
+
+/** Frame and transform for a new layout: the whole drawing, turned clockwise by `turns` quarters. null: far too long and thin. */
+export function newFrame(w: number, h: number, turns = 0): { size: ImageSize; matrix: Matrix } | null {
+  const s = FRAME_SIDE / Math.max(w, h)
+  const [fw, fh] = [w * s, h * s]
+  if (Math.min(fw, fh) < MIN_FRAME_SIDE) return null
+  const quarter = ((turns % 4) + 4) % 4
+  const matrix = ([[s, 0, 0, s, 0, 0], [0, s, -s, 0, fh, 0], [-s, 0, 0, -s, fw, fh], [0, -s, s, 0, 0, fw]] as const)[quarter]
+  const [imgW, imgH] = (quarter % 2 ? [fh, fw] : [fw, fh]).map(Math.round)
+  return { size: { imgW, imgH }, matrix }
+}
+
 export const scaleMatrix = (m: Matrix, k: number) => m.map((v) => v * k) as unknown as Matrix

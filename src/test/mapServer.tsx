@@ -1,6 +1,6 @@
 import { act, cleanup, configure, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, vi } from 'vitest'
-import type { ServerLayout } from '../api/mapLayoutApi'
+import type { CustomLayout, ServerLayout } from '../api/mapLayoutApi'
 import MapTab from '../components/map/MapTab'
 import { machinesOnLayout } from '../data/machinePositions'
 import { MapLayoutsProvider } from '../hooks/MapLayoutsProvider'
@@ -27,25 +27,41 @@ export const button = (name: string) => {
 export const waitButton = (name: string) => waitFor(() => button(name), { timeout: 4000 })
 
 /** Minimal server: canEdit, stored layouts, version check. */
-export const server = { canEdit: true, down: false, layouts: new Map<string, ServerLayout>(), posts: [] as { path: string; body: unknown }[], gets: 0 }
+export const server = { canEdit: true, down: false, layouts: new Map<string, ServerLayout>(), custom: [] as CustomLayout[], posts: [] as { path: string; body: unknown }[], gets: 0 }
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
 export const empty = (layoutId: string): ServerLayout => ({ layoutId, version: 0, machines: layoutId === 'floor1' ? FEW : null, imageId: null, updatedBy: null, updatedByName: null, updatedAt: null })
 
 /** Call at the top of a test file. */
 export function useMapServer() {
+  // The first test of a file also loads the editor's modules.
+  vi.setConfig({ testTimeout: 20000 })
   beforeEach(() => {
-    Object.assign(server, { canEdit: true, down: false, layouts: new Map([['floor1', empty('floor1')]]), posts: [], gets: 0 })
+    Object.assign(server, { canEdit: true, down: false, layouts: new Map([['floor1', empty('floor1')]]), custom: [], posts: [], gets: 0 })
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const path = String(input).split('/api/map-layouts')[1]
       if (path === undefined) throw new Error(`unexpected request ${String(input)}`)
       if (server.down) return json(503, { error: 'Chưa tạo bảng' })
       if (init?.method !== 'POST') {
         server.gets++
-        return json(200, { canEdit: server.canEdit, layouts: [...server.layouts.values()] })
+        return json(200, { canEdit: server.canEdit, layouts: [...server.layouts.values()], custom: server.custom })
       }
       const [, id, ...action] = path.split('/')
       const body = init.body instanceof FormData ? Object.fromEntries(init.body.entries()) : JSON.parse(String(init.body))
       server.posts.push({ path, body })
+      if (id === undefined) {
+        const added: CustomLayout = { layoutId: 'cnew', title: body.title, imgW: Number(body.imgW), imgH: Number(body.imgH) }
+        server.custom = [...server.custom, added]
+        server.layouts.set('cnew', { ...empty('cnew'), version: 1, machines: [], imageId: 7 })
+        return json(200, added)
+      }
+      if (action[0] === 'rename') {
+        server.custom = server.custom.map((c) => (c.layoutId === id ? { ...c, title: body.title } : c))
+        return json(200, server.custom.find((c) => c.layoutId === id))
+      }
+      if (action[0] === 'delete') {
+        server.custom = server.custom.filter((c) => c.layoutId !== id)
+        return new Response(null, { status: 200 })
+      }
       const old = server.layouts.get(id) ?? empty(id)
       if (Number(body.baseVersion) !== old.version) return json(409, { error: 'Người khác vừa lưu thay đổi khác cho sơ đồ này.' })
       const next: ServerLayout = {

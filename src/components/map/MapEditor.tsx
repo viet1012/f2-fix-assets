@@ -13,7 +13,6 @@ import { MapLayoutError, saveMapMachines, type ServerLayout } from '../../api/ma
 import type { MachinePosition } from '../../data/machinePositions'
 import { useMapLayouts } from '../../hooks/mapLayoutsContext'
 import { useCurrentLayouts, type CurrentLayout } from '../../hooks/useCurrentLayouts'
-import type { LayoutId } from '../../data/mapData'
 import type { Lang } from '../../types/fixedAsset'
 import {
   changesBetween, isValidCode, movePlace, newPlace, normalizeCode, rotatePlace, screenDelta, toEditMachine, toMachinePosition,
@@ -29,7 +28,7 @@ const ARROWS: Record<string, [number, number]> = { ArrowLeft: [-1, 0], ArrowRigh
 
 interface Props {
   lang: Lang
-  layoutId: LayoutId
+  layoutId: string
   /** Machine codes of the asset data, offered when adding a machine. */
   assetCodes: readonly string[]
   onClose: () => void
@@ -40,7 +39,8 @@ export default function MapEditor(props: Props) {
   const { lang, layoutId, onClose } = props
   const vi = lang === 'vi'
   const { load, canEdit, byId } = useMapLayouts()
-  const { layouts, machinesOf } = useCurrentLayouts()
+  const { allLayouts, machinesOf } = useCurrentLayouts()
+  const layout = allLayouts.find((l) => l.id === layoutId)
   const [state, setState] = useState<'loading' | 'ready' | 'error'>('loading')
   /** Remounts the editor on the freshly loaded state. */
   const [round, setRound] = useState(0)
@@ -51,13 +51,13 @@ export default function MapEditor(props: Props) {
   }
   useEffect(refresh, [load])
 
-  if (state === 'ready' && canEdit) {
-    const elsewhere = new Map(layouts.filter((l) => l.id !== layoutId).flatMap((l) => machinesOf(l.id).map((m): [string, string] => [m.code, l.title])))
+  if (state === 'ready' && canEdit && layout) {
+    const elsewhere = new Map(allLayouts.filter((l) => l.id !== layoutId).flatMap((l) => machinesOf(l.id).map((m): [string, string] => [m.code, l.title])))
     return (
       <Editor
         {...props}
         key={round}
-        layout={layouts.find((l) => l.id === layoutId)!}
+        layout={layout}
         initial={machinesOf(layoutId)}
         server={byId.get(layoutId)}
         elsewhere={elsewhere}
@@ -72,6 +72,8 @@ export default function MapEditor(props: Props) {
           <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center' }}><CircularProgress size={20} /><Typography>{vi ? 'Đang tải bản mới nhất...' : 'Loading the latest version...'}</Typography></Stack>
         ) : state === 'error' ? (
           <ErrorState title={vi ? 'Không tải được sơ đồ từ server' : 'Could not load the map from the server'} message="GET /api/map-layouts" onRetry={refresh} retryLabel={vi ? 'Thử lại' : 'Retry'} />
+        ) : canEdit ? (
+          <Alert severity="warning">{vi ? 'Layout này vừa bị người khác xoá.' : 'Someone else has just deleted this layout.'}</Alert>
         ) : (
           <Alert severity="warning">{vi ? 'Chỉ bộ phận PE IT mới được sửa sơ đồ vị trí.' : 'Only section PE IT may edit the map.'}</Alert>
         )}
@@ -355,7 +357,7 @@ function Editor({ lang, layout, initial, server, elsewhere, assetCodes, onClose,
           layout={layout}
           machines={machines}
           version={server?.version ?? 0}
-          customized={server?.imageId != null}
+          customized={!layout.custom && server?.imageId != null}
           onSaved={(next) => { apply(next); setBackground(false) }}
           onClose={() => setBackground(false)}
         />

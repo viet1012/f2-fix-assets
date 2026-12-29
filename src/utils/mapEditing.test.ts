@@ -3,7 +3,7 @@ import { machinesOnLayout } from '../data/machinePositions'
 import { FLOORS } from '../data/mapData'
 import { outputScale, thickenLines } from './backgroundFile'
 import {
-  changesBetween, isValidCode, matchPoints, movePlace, newPlace, normalizeCode, placeBounds, resizePlace, rotatePlace, sameFrame, sceneToImage,
+  changesBetween, isValidCode, matchPoints, movePlace, newFrame, newPlace, normalizeCode, placeBounds, resizePlace, rotatePlace, sameFrame, sceneToImage,
   screenDelta, toEditMachine, toMachinePosition, type Matrix, type Place, type Point,
 } from './mapEditing'
 
@@ -108,6 +108,18 @@ describe('placing a new background', () => {
         near(run(m, [u * 2000, v * 4000]), [x * 10, y * 5])
       }
     }
+  })
+  it('frames a new layout: whole drawing, turned clockwise', () => {
+    expect(newFrame(5000, 2500)!.size).toEqual({ imgW: 1200, imgH: 600 })
+    expect(newFrame(5000, 2500, 1)!.size).toEqual({ imgW: 600, imgH: 1200 })
+    expect(newFrame(9000, 1000)).toBeNull()
+    // Where the drawing's top-left and bottom-right corners go.
+    const want = [[[0, 0], [1200, 600]], [[600, 0], [0, 1200]], [[1200, 600], [0, 0]], [[0, 1200], [600, 0]]]
+    want.forEach(([tl, br], turns) => {
+      const { matrix } = newFrame(5000, 2500, turns)!
+      near(run(matrix, [0, 0]), tl)
+      near(run(matrix, [5000, 2500]), br)
+    })
   })
   it('stores 2-4x the frame and thickens thin lines', () => {
     expect(FLOORS.map((f) => outputScale(f))).toEqual([3, 3, 4, 4, 3])

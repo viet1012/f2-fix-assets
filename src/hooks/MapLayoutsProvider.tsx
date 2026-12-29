@@ -4,7 +4,7 @@ import { MapLayoutsContext, type MapLayoutsState } from './mapLayoutsContext'
 
 /** Holds the layouts edited in the app (nothing is requested until a tab needs them). */
 export function MapLayoutsProvider({ children }: { children: ReactNode }) {
-  const [state, setState] = useState<Pick<MapLayoutsState, 'status' | 'canEdit' | 'byId'>>({ status: 'idle', canEdit: false, byId: new Map() })
+  const [state, setState] = useState<Pick<MapLayoutsState, 'status' | 'canEdit' | 'byId' | 'custom'>>({ status: 'idle', canEdit: false, byId: new Map(), custom: [] })
 
   /** Request under way, shared by everyone who asks meanwhile. */
   const pending = useRef<Promise<void> | null>(null)
@@ -14,7 +14,7 @@ export function MapLayoutsProvider({ children }: { children: ReactNode }) {
     setState((s) => (s.status === 'idle' ? { ...s, status: 'loading' } : s))
     pending.current ??= fetchMapLayouts()
       .then(
-        ({ canEdit, layouts }) => setState({ status: 'ready', canEdit, byId: new Map(layouts.map((l) => [l.layoutId, l])) }),
+        ({ canEdit, layouts, custom = [] }) => setState({ status: 'ready', canEdit, custom, byId: new Map(layouts.map((l) => [l.layoutId, l])) }),
         (e: unknown) => {
           setState((s) => (s.status === 'loading' ? { ...s, status: 'error' } : s))
           throw e

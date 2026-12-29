@@ -1,11 +1,11 @@
-import { Alert, Box, Button, Card, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, Slider, Stack, TextField, Typography } from '@mui/material'
-import FileUploadOutlined from '@mui/icons-material/FileUploadOutlined'
-import { useEffect, useRef, useState } from 'react'
+import { Alert, Box, Button, Card, Dialog, DialogActions, DialogContent, DialogTitle, Slider, Stack, Typography } from '@mui/material'
+import { useEffect, useState } from 'react'
 import { resetMapImage, saveMapImage, type ServerLayout } from '../../api/mapLayoutApi'
 import type { CurrentLayout } from '../../hooks/useCurrentLayouts'
 import type { Lang } from '../../types/fixedAsset'
-import { BACKGROUND_ACCEPT, readBackground, renderBackground, type BackgroundSource } from '../../utils/backgroundFile'
+import { readBackground, renderBackground, type BackgroundSource } from '../../utils/backgroundFile'
 import { matchPoints, sameFrame, type EditMachine, type MatrixProblem, type Matrix, type Point } from '../../utils/mapEditing'
+import { BackgroundFilePicker } from './BackgroundFilePicker'
 import { MapScene } from './MapScene'
 import { PointPicker } from './PointPicker'
 
@@ -15,7 +15,7 @@ interface Props {
   machines: readonly EditMachine[]
   /** Version the save starts from. */
   version: number
-  /** The background was changed in the app before (it can be put back). */
+  /** The layout has a built-in background that was replaced in the app (it can be put back). */
   customized: boolean
   onSaved: (layout: ServerLayout) => void
   onClose: () => void
@@ -37,7 +37,6 @@ export function BackgroundDialog({ lang, layout, machines, version, customized, 
   const vi = lang === 'vi'
   const size = { imgW: layout.imgW, imgH: layout.imgH }
   const rotationDeg = layout.rotationDeg ?? 0
-  const fileRef = useRef<HTMLInputElement>(null)
   const [file, setFile] = useState<File | null>(null)
   const [page, setPage] = useState(1)
   const [source, setSource] = useState<BackgroundSource | null>(null)
@@ -91,46 +90,16 @@ export function BackgroundDialog({ lang, layout, machines, version, customized, 
 
   const add = (set: typeof setOldPoints) => (p: Point) => { setError(''); set((list) => (list.length < MAX_POINTS ? [...list, p] : list)) }
   const ready = newPoints.length === oldPoints.length && newPoints.length >= 2
-  const pick = () => fileRef.current?.click()
 
   return (
     <Dialog open fullWidth maxWidth="xl" onClose={() => { if (!busy) onClose() }} aria-labelledby="background-title">
       <DialogTitle id="background-title">{vi ? `Đổi ảnh nền: ${layout.title}` : `Change background: ${layout.title}`}</DialogTitle>
       <DialogContent>
-        <input
-          ref={fileRef}
-          type="file"
-          hidden
-          accept={BACKGROUND_ACCEPT}
-          aria-label={vi ? 'File ảnh nền' : 'Background file'}
-          onChange={(e) => {
-            const picked = e.target.files?.[0]
-            e.target.value = ''
-            if (picked) void open(picked, 1)
-          }}
-        />
         <Stack spacing={1.5}>
           {error && <Alert severity="error">{error}</Alert>}
-          <Stack direction="row" useFlexGap spacing={1.5} sx={{ alignItems: 'center', flexWrap: 'wrap' }}>
-            <Button variant={source ? 'outlined' : 'contained'} startIcon={busy ? <CircularProgress size={16} color="inherit" /> : <FileUploadOutlined />} disabled={busy} onClick={pick}>
-              {source ? (vi ? 'Chọn file khác' : 'Pick another file') : (vi ? 'Chọn file PNG, JPG hoặc PDF' : 'Pick a PNG, JPG or PDF file')}
-            </Button>
-            {file && <Typography variant="body2" noWrap sx={{ maxWidth: 420 }}>{file.name}</Typography>}
-            {file && source && source.pages > 1 && (
-              <TextField
-                select
-                size="small"
-                label={vi ? 'Trang' : 'Page'}
-                value={page}
-                disabled={busy}
-                slotProps={{ select: { native: true } }}
-                onChange={(e) => void open(file, Number(e.target.value))}
-              >
-                {Array.from({ length: source.pages }, (_, i) => <option key={i} value={i + 1}>{i + 1}</option>)}
-              </TextField>
-            )}
+          <BackgroundFilePicker lang={lang} file={file} pages={source?.pages ?? 0} page={page} busy={busy} onOpen={(f, n) => void open(f, n)}>
             {!source && customized && <Button color="inherit" disabled={busy} onClick={() => void reset()}>{vi ? 'Dùng lại ảnh nền gốc' : 'Back to the original background'}</Button>}
-          </Stack>
+          </BackgroundFilePicker>
 
           {!source && (
             <Typography variant="body2" color="text.secondary">

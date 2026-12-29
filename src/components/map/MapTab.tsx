@@ -1,8 +1,10 @@
-import { Autocomplete, Box, Button, Card, Chip, FormControlLabel, IconButton, Popover, Stack, Switch, Tab, Tabs, TextField, Tooltip, Typography } from '@mui/material'
+import { Autocomplete, Box, Button, Card, Chip, FormControlLabel, IconButton, Menu, MenuItem, Popover, Stack, Switch, Tab, Tabs, TextField, Tooltip, Typography } from '@mui/material'
 import FullscreenExitRounded from '@mui/icons-material/FullscreenExitRounded'
 import FullscreenRounded from '@mui/icons-material/FullscreenRounded'
+import AddRounded from '@mui/icons-material/AddRounded'
 import EditOutlined from '@mui/icons-material/EditOutlined'
 import InfoOutlined from '@mui/icons-material/InfoOutlined'
+import MoreVertRounded from '@mui/icons-material/MoreVertRounded'
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { FLOORS, MAP_DIV, MAP_FACTORY, ZONE_INDEX } from '../../data/mapData'
 import { useMapLayouts } from '../../hooks/mapLayoutsContext'
@@ -15,12 +17,16 @@ import { assetLayoutId, matchesZoneNormalized, normalize, rowsForLayout } from '
 import { LoadingState } from '../common/States'
 import { FloorMap, MACHINE_COLORS, type MapMachine, type MapZone } from './FloorMap'
 import { MachineDetailPanel } from './MachineDetailPanel'
+import { MachineListPanel } from './MachineListPanel'
 import { ZoneDetailPanel } from './ZoneDetailPanel'
 import { density } from '../../theme/density'
 import { glassFilterControls, glassFilterReset, glassPopover, glassTabs } from '../../theme/liquidGlass'
 
 /** Only section PE IT opens it. */
 const MapEditor = lazy(() => import('./MapEditor'))
+const AddLayoutDialog = lazy(() => import('./LayoutDialogs').then((m) => ({ default: m.AddLayoutDialog })))
+const RenameLayoutDialog = lazy(() => import('./LayoutDialogs').then((m) => ({ default: m.RenameLayoutDialog })))
+const DeleteLayoutDialog = lazy(() => import('./LayoutDialogs').then((m) => ({ default: m.DeleteLayoutDialog })))
 
 function LegendDot({ color, label, ring = false }: { color: string; label: string; ring?: boolean }) {
   return (
@@ -44,7 +50,7 @@ export default function MapTab(props: { rows: FixedAsset[]; lang: Lang }) {
 
 function MapWorkspace({ rows, lang }: { rows: FixedAsset[]; lang: Lang }) {
   const vi = lang === 'vi'
-  const [floorIndex, setFloorIndex] = useState(0)
+  const [floorId, setFloorId] = useState<string>(FLOORS[0].id)
   const [pic, setPic] = useState('')
   const [zone, setZone] = useState('')
   const [machine, setMachine] = useState('')
@@ -53,8 +59,10 @@ function MapWorkspace({ rows, lang }: { rows: FixedAsset[]; lang: Lang }) {
   const [legendAnchor, setLegendAnchor] = useState<HTMLElement | null>(null)
   const [fullscreen, setFullscreen] = useState(false)
   const [editing, setEditing] = useState(false)
+  const [layoutDialog, setLayoutDialog] = useState<'add' | 'rename' | 'delete' | null>(null)
+  const [layoutMenu, setLayoutMenu] = useState<HTMLElement | null>(null)
   const { status: savedStatus, canEdit, byId, load } = useMapLayouts()
-  const { layouts, machinesOf } = useCurrentLayouts()
+  const { allLayouts, machinesOf } = useCurrentLayouts()
   const gridRef = useRef<HTMLDivElement>(null)
   const fillHeight = useFillHeight(gridRef, BOTTOM_GAP, MIN_HEIGHT)
   // Full screen: Esc leaves it (menus and popovers stop their own Esc first); the page behind does not scroll.
@@ -76,33 +84,36 @@ function MapWorkspace({ rows, lang }: { rows: FixedAsset[]; lang: Lang }) {
     [rows],
   )
   const pics = useMemo(() => uniq(base.map((r) => r.pic)), [base])
-  const floor = layouts[floorIndex]
+  const floor = allLayouts.find((l) => l.id === floorId) ?? allLayouts[0] // deleted meanwhile: the first one
+  const drawn = machinesOf(floor.id)
+  // Matched against every filtered row (not only this layout's), so a machine recorded in another zone is still found.
+  const machineAssets = useMemo(() => assetsByMachine(pic ? rows.filter((r) => r.pic === pic) : rows), [rows, pic])
   // Place assets by zone (ZONE_INDEX), not by `floor`, so rows whose floor disagrees with the drawing still show up.
-  const { visible, mismatched } = useMemo(() => {
-    const scoped = rowsForLayout(base, floor, ZONE_INDEX)
+  const { visible, mismatched } = useMemo((): { visible: FixedAsset[]; mismatched: FixedAsset[] } => {
+    // Added in the app: no zones, so its assets are those of the machines drawn on it.
+    if (floor.custom) return { visible: drawn.flatMap((m) => machineAssets.get(m.code) ?? []), mismatched: [] }
+    const scoped = rowsForLayout<FixedAsset, string>(base, floor, ZONE_INDEX)
     return pic
       ? { visible: scoped.rows.filter((r) => r.pic === pic), mismatched: scoped.mismatched.filter((r) => r.pic === pic) }
       : { visible: scoped.rows, mismatched: scoped.mismatched }
-  }, [base, floor, pic])
+  }, [base, floor, pic, drawn, machineAssets])
   const selectedRows = useMemo(() => (zone ? visible.filter((r) => matchesZoneNormalized(r, zone)) : []), [visible, zone])
   const zones: MapZone[] = useMemo(
     () => floor.zones.map((z) => ({ code: z.code, x: z.x, y: z.y, count: visible.filter((r) => matchesZoneNormalized(r, z.code)).length })),
     [floor, visible],
   )
-  // Matched against every filtered row (not only this layout's), so a machine recorded in another zone is still found.
-  const machineAssets = useMemo(() => assetsByMachine(pic ? rows.filter((r) => r.pic === pic) : rows), [rows, pic])
-  const drawn = machinesOf(floor.id)
   const lastEdit = byId.get(floor.id)
   const machines: MapMachine[] = useMemo(
     () => drawn.map((m) => ({ ...m, name: machineAssets.get(m.code)?.[0].name, matched: machineAssets.has(m.code) })),
     [drawn, machineAssets],
   )
   /** Main machine codes of the data (accessories share the machine's spot), offered by the editor. */
-  const assetCodes = useMemo(() => (editing ? [...assetsByMachine(base).keys()].sort((a, b) => a.localeCompare(b, undefined, { numeric: true })) : []), [editing, base])
+  const assetCodes = useMemo(() => (editing ? [...assetsByMachine(floor.custom ? rows : base).keys()].sort((a, b) => a.localeCompare(b, undefined, { numeric: true })) : []), [editing, base, rows, floor.custom])
   const drawnCodes = useMemo(() => new Set(drawn.map((m) => m.code)), [drawn])
   const matchedCount = machines.filter((m) => m.matched).length
   const machineRows = machineAssets.get(machine) ?? []
   const recordedLayout = machineRows.length ? assetLayoutId(machineRows[0], ZONE_INDEX) : null
+  const showLayout = (id: string) => { setFloorId(id); setZone(''); setMachine('') }
   const selectZone = (code: string) => { setZone(code); setMachine('') }
   const locateMachine = (code: string) => { setMachine(code); setShowMachines(true) }
 
@@ -121,14 +132,17 @@ function MapWorkspace({ rows, lang }: { rows: FixedAsset[]; lang: Lang }) {
       <Stack direction="row" useFlexGap sx={{ alignItems: 'center', flexWrap: 'wrap', columnGap: 1.5, rowGap: 0.75 }}>
         <Tabs
           sx={(theme) => ({ ...glassTabs(theme), padding: '3px', maxWidth: '100%', width: 'fit-content', '&& .MuiTab-root': { minHeight: 30, height: 30, paddingInline: '10px' } })}
-          value={floorIndex}
-          onChange={(_, i: number) => { setFloorIndex(i); selectZone('') }}
+          value={floor.id}
+          onChange={(_, id: string) => showLayout(id)}
           variant="scrollable"
           scrollButtons="auto"
           aria-label={vi ? 'Chọn tầng / khu vực' : 'Select floor / area'}
         >
-          {FLOORS.map((f, i) => <Tab key={f.id} value={i} label={f.title} />)}
+          {allLayouts.map((f) => <Tab key={f.id} value={f.id} label={f.title} />)}
         </Tabs>
+        {canEdit && (
+          <Button size="small" startIcon={<AddRounded />} sx={{ whiteSpace: 'nowrap' }} onClick={() => setLayoutDialog('add')}>{vi ? 'Thêm layout' : 'Add layout'}</Button>
+        )}
         <Autocomplete
           options={pics}
           value={pic || null}
@@ -158,10 +172,23 @@ function MapWorkspace({ rows, lang }: { rows: FixedAsset[]; lang: Lang }) {
         {canEdit && (
           <Button size="small" variant="outlined" startIcon={<EditOutlined />} onClick={() => { setMachine(''); setEditing(true) }}>{vi ? 'Chỉnh sửa' : 'Edit'}</Button>
         )}
+        {canEdit && floor.custom && (
+          <>
+            <Tooltip title={vi ? 'Đổi tên / xoá layout' : 'Rename / delete layout'}>
+              <IconButton size="small" aria-label={vi ? 'Đổi tên / xoá layout' : 'Rename / delete layout'} aria-haspopup="menu" aria-expanded={layoutMenu !== null} onClick={(e) => setLayoutMenu(e.currentTarget)}>
+                <MoreVertRounded fontSize="small" />
+              </IconButton>
+            </Tooltip>
+            <Menu anchorEl={layoutMenu} open={layoutMenu !== null} onClose={() => setLayoutMenu(null)}>
+              <MenuItem dense onClick={() => { setLayoutMenu(null); setLayoutDialog('rename') }}>{vi ? 'Đổi tên' : 'Rename'}</MenuItem>
+              <MenuItem dense sx={{ color: 'error.main' }} onClick={() => { setLayoutMenu(null); setLayoutDialog('delete') }}>{vi ? 'Xoá layout' : 'Delete layout'}</MenuItem>
+            </Menu>
+          </>
+        )}
         {drawn.length > 0 && (
           <Stack direction="row" sx={{ '& .MuiFormControlLabel-label': { fontSize: '0.8125rem' }, '& .MuiFormControlLabel-root:last-of-type': { mr: 0 } }}>
             <FormControlLabel control={<Switch size="small" checked={showMachines} onChange={(_, on) => { setShowMachines(on); if (!on) setMachine('') }} />} label={vi ? 'Vị trí máy' : 'Machines'} />
-            <FormControlLabel control={<Switch size="small" checked={showZones} onChange={(_, on) => setShowZones(on)} />} label={vi ? 'Nhãn khu vực' : 'Zone badges'} />
+            {!floor.custom && <FormControlLabel control={<Switch size="small" checked={showZones} onChange={(_, on) => setShowZones(on)} />} label={vi ? 'Nhãn khu vực' : 'Zone badges'} />}
           </Stack>
         )}
         <Button
@@ -249,9 +276,11 @@ function MapWorkspace({ rows, lang }: { rows: FixedAsset[]; lang: Lang }) {
               code={machine}
               uncertain={drawn.some((m) => m.code === machine && m.uncertain)}
               rows={machineRows}
-              otherLayout={recordedLayout !== null && recordedLayout !== floor.id ? FLOORS.find((f) => f.id === recordedLayout)?.title : undefined}
+              otherLayout={!floor.custom && recordedLayout !== null && recordedLayout !== floor.id ? FLOORS.find((f) => f.id === recordedLayout)?.title : undefined}
               onClose={() => setMachine('')}
             />
+          ) : floor.custom ? (
+            <MachineListPanel lang={lang} machines={machines} canEdit={canEdit} onLocateMachine={locateMachine} />
           ) : (
             <ZoneDetailPanel lang={lang} zone={zone} rows={selectedRows} zones={zones} onSelectZone={selectZone} drawnCodes={drawnCodes} onLocateMachine={locateMachine} />
           )}
@@ -260,6 +289,17 @@ function MapWorkspace({ rows, lang }: { rows: FixedAsset[]; lang: Lang }) {
       {editing && (
         <Suspense fallback={null}>
           <MapEditor lang={lang} layoutId={floor.id} assetCodes={assetCodes} onClose={() => setEditing(false)} />
+        </Suspense>
+      )}
+      {layoutDialog && (
+        <Suspense fallback={null}>
+          {layoutDialog === 'add' ? (
+            <AddLayoutDialog lang={lang} titles={allLayouts.map((l) => l.title)} onDone={(id) => { setLayoutDialog(null); if (id) { showLayout(id); setEditing(true) } }} onClose={() => setLayoutDialog(null)} />
+          ) : layoutDialog === 'rename' ? (
+            <RenameLayoutDialog lang={lang} layout={floor} titles={allLayouts.filter((l) => l !== floor).map((l) => l.title)} onDone={() => setLayoutDialog(null)} onClose={() => setLayoutDialog(null)} />
+          ) : (
+            <DeleteLayoutDialog lang={lang} layout={floor} machineCount={drawn.length} onDone={() => { setLayoutDialog(null); showLayout(FLOORS[0].id) }} onClose={() => setLayoutDialog(null)} />
+          )}
         </Suspense>
       )}
     </Stack>
