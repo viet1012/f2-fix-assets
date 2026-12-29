@@ -16,6 +16,7 @@ import {
   FLOOR1_WAREHOUSE_AREAS,
   FLOOR2_ALL_AREAS,
   pxRectToArea,
+  rectArea,
   type MapArea,
 } from '../src/data/mapAreas.ts'
 
@@ -47,6 +48,12 @@ const MAJOR_AREAS: Record<string, MapArea[]> = {
   floor5: FLOOR2_ALL_AREAS,
 }
 
+/** Edges (image %) that replace the demo's: from slide 3 of "KVH-Fixed Asset Controlling-Layout Assign bb.pptx" (December 2026). */
+const EDGE_OVERRIDES: Record<string, { left?: number; right?: number }> = {
+  'A15-1': { right: 62.31 },
+  'A15-2': { left: 62.51 },
+}
+
 const match = /const GEO=(\{.*?\});\s*$/m.exec(readFileSync(demoPath, 'utf8'))
 if (!match) throw new Error(`const GEO=...; not found in ${demoPath}`)
 const geo = JSON.parse(match[1]) as Record<string, GeoFloor>
@@ -60,7 +67,9 @@ for (const [key, floor] of Object.entries(geo)) {
   if (!layoutId) throw new Error(`Unmapped GEO key: ${key}`)
   // Sub-zones only ("A1-1"); single major areas (A7, A9, ...) already have polygons in mapAreas.
   for (const code of Object.keys(floor.zones).filter((c) => c.includes('-')).sort(natural)) {
-    const area = pxRectToArea(code, floor.zones[code], floor.w, floor.h)
+    const demo = areaBounds(pxRectToArea(code, floor.zones[code], floor.w, floor.h))
+    const { left, top, right, bottom } = { ...demo, ...EDGE_OVERRIDES[code] }
+    const area = rectArea(code, left, top, right, bottom)
     out[layoutId].push(area)
     const major = MAJOR_AREAS[layoutId].find((a) => a.code === code.split('-')[0])
     if (!major) {

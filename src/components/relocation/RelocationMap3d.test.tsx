@@ -18,13 +18,19 @@ function pngSize(file: string) {
 }
 
 describe('3D drawings', () => {
-  it('every original has a -3d.png of exactly the same size (and FLOORS imgW/imgH match)', () => {
+  // Overlays are in % of the frame, so a drawing may hold more pixels, but only a whole multiple of imgW x imgH.
+  it('every original and its -3d.png are a whole multiple of FLOORS imgW x imgH', () => {
     const originals = [...DATA.keys()].filter((f) => !f.endsWith('-3d.png'))
     expect(originals).toHaveLength(5)
-    for (const f of originals) expect(pngSize(f.replace('.png', '-3d.png'))).toEqual(pngSize(f))
+    for (const f of originals) expect(DATA.has(f.replace('.png', '-3d.png')), f).toBe(true)
     for (const l of FLOORS) {
       expect(l.imageData3d).toMatch(/-3d\.png/)
-      expect(pngSize(fileOf(l.imageData))).toEqual({ w: l.imgW, h: l.imgH })
+      for (const file of [fileOf(l.imageData), fileOf(l.imageData3d)]) {
+        const { w, h } = pngSize(file)
+        const n = w / l.imgW
+        expect(Number.isInteger(n), `${file} ${w}x${h}`).toBe(true)
+        expect(h, file).toBe(l.imgH * n)
+      }
     }
   })
 })

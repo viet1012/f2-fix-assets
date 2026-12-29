@@ -1,7 +1,10 @@
 """Build "3D look" (straight top-down, walls slightly raised) variants of the floor layout images.
 
 Input:  src/assets/maps/*.png (originals, never modified)
-Output: src/assets/maps/<name>-3d.png, same width/height as the original.
+Output: src/assets/maps/<name>-3d.png, same width/height as the original, at most OUT_SCALE times the layout frame.
+
+All px sizes below are px of the layout frame (FLOORS[].imgW/imgH). A drawing stored at a multiple of the frame
+(scripts/buildFactoryMaps.py) is analysed at frame size; only its fine strokes are painted at the higher resolution.
 
 Only the long straight strokes (walls, zone borders) are raised; everything else (text, machines, small
 symbols) is drawn flat at its original thickness, on top, so it stays as readable as the original.
@@ -103,11 +106,33 @@ DENSITY_WINDOW = 9
 INK_WHITE = 235
 INK_BLACK = 70
 MAX_GROWTH = 1.6
+MAP_DATA_TS = Path(__file__).resolve().parent.parent / 'src' / 'data' / 'mapData.ts'
+OUT_SCALE = 2
 # Screen rotation of each drawing (FLOORS[].rotationDeg in src/data/mapData.ts); default 0.
 ROTATION = {'floor1-mold': 90}
 # Image-space step per unit of depth so the extrusion/shadow fall down-right ON SCREEN after the rotation.
 # 90deg clockwise maps image (dx, dy) to screen (-dy, dx): screen (+k, +k) needs image (+k, -k).
 EXTRUDE_DIR = {0: (1, 1), 90: (1, -1), 180: (-1, -1), 270: (-1, 1)}
+
+
+def load_gray(src: Path) -> tuple[np.ndarray, np.ndarray, int]:
+    """(gray at frame size, gray at n x frame size, n) of a drawing, on white."""
+    original = Image.open(src)
+    flat = Image.new('RGBA', original.size, (255, 255, 255, 255))
+    flat.alpha_composite(original.convert('RGBA'))
+    gray = np.asarray(flat.convert('L')).astype(np.float32)
+    ts = MAP_DATA_TS.read_text(encoding='utf-8')
+    m = re.search(rf'id: "{LAYOUT_IDS[src.stem]}".*?imgW: (\d+),\s*imgH: (\d+)', ts, re.S)
+    if not m:
+        raise SystemExit(f'{src.stem}: no imgW/imgH in {MAP_DATA_TS}')
+    w, h = map(int, m.groups())
+    stored = gray.shape[1] // w
+    assert gray.shape == (h * stored, w * stored), (src.name, gray.shape, (h, w))
+    if stored == 1:
+        return gray, gray, 1
+    n = min(stored, OUT_SCALE)
+    size = lambda k: cv2.resize(gray, (w * k, h * k), interpolation=cv2.INTER_AREA)
+    return size(1), size(n), n
 
 
 def shifted(mask: np.ndarray, dx: int, dy: int) -> np.ndarray:
@@ -224,16 +249,10 @@ def lerp(c1: tuple[int, int, int], c2: tuple[int, int, int], t: float) -> tuple[
 def make_3d(src: Path, depth: int, shadow: float, wall_len: int, min_thick: int, max_density: float,
             floor_color: tuple[int, int, int], floor_min: int, machine_min: int, machine_max: int, door_gap: int) -> Image.Image:
     ux, uy = EXTRUDE_DIR[ROTATION.get(src.stem, 0) % 360]
-    original = Image.open(src)
-    rgba = original.convert('RGBA')
-    flat = Image.new('RGBA', rgba.size, (255, 255, 255, 255))
-    flat.alpha_composite(rgba)
-    gray = np.asarray(flat.convert('L')).astype(np.float32)
+    gray, fine, n = load_gray(src)
     mask = gray < THRESHOLD
 
     structure = structure_of(mask, wall_len, min_thick, max_density)
-    # Detail keeps the original tone (light grey hatching stays light), at its original thickness.
-    detail = np.clip((INK_WHITE - gray) / (INK_WHITE - INK_BLACK), 0, 1) * ~structure
 
     h, w = mask.shape
     canvas = np.empty((h, w, 3), np.float32)
@@ -256,10 +275,12 @@ def make_3d(src: Path, depth: int, shadow: float, wall_len: int, min_thick: int,
         paint(canvas, lerp(SIDE_NEAR, SIDE_FAR, t), shifted(structure, ux * k, uy * k))
 
     paint(canvas, TOP, structure)
-    paint(canvas, DETAIL, detail)
-    out = Image.fromarray(np.clip(canvas + 0.5, 0, 255).astype(np.uint8), 'RGB')
-    assert out.size == original.size, (src.name, out.size, original.size)
-    return out
+    if n > 1:
+        canvas = cv2.resize(canvas, None, fx=n, fy=n, interpolation=cv2.INTER_LINEAR)
+        structure = cv2.resize(structure.astype(np.uint8), None, fx=n, fy=n, interpolation=cv2.INTER_NEAREST) > 0
+    # Detail keeps the original tone (light grey hatching stays light), at its original thickness.
+    paint(canvas, DETAIL, np.clip((INK_WHITE - fine) / (INK_WHITE - INK_BLACK), 0, 1) * ~structure)
+    return Image.fromarray(np.clip(canvas + 0.5, 0, 255).astype(np.uint8), 'RGB')
 
 
 def runs_of(row: np.ndarray) -> list[tuple[int, int]]:
@@ -375,11 +396,7 @@ def area_points(stem: str) -> list[tuple[float, float]]:
 
 def export_geometry(src: Path, args: argparse.Namespace) -> dict:
     """Geometry of one drawing in % of the original image (see the module doc)."""
-    original = Image.open(src)
-    flat = Image.new('RGBA', original.size, (255, 255, 255, 255))
-    flat.alpha_composite(original.convert('RGBA'))
-    gray = np.asarray(flat.convert('L')).astype(np.float32)
-    mask = gray < THRESHOLD
+    mask = load_gray(src)[0] < THRESHOLD
     h, w = mask.shape
     horiz, vert = structure_parts(mask, args.wall_len, args.min_thick, args.max_density)
     layout = LAYOUT_IDS[src.stem]
@@ -435,7 +452,7 @@ def export_geometry(src: Path, args: argparse.Namespace) -> dict:
 
 def draw_geometry(src: Path, geo: dict, dst: Path) -> None:
     """Preview: the geometry over the faded original (outline blue, axis walls red, band walls orange)."""
-    base = Image.open(src).convert('RGBA')
+    base = Image.open(src).convert('RGBA').resize((geo['imgW'], geo['imgH']))
     bg = Image.new('RGBA', base.size, (255, 255, 255, 255))
     bg.alpha_composite(base)
     canvas = Image.blend(bg, Image.new('RGBA', base.size, (255, 255, 255, 255)), 0.45)
