@@ -187,7 +187,8 @@ function DashboardControlsImpl({ lang, tab, onChangeTab, rows, filteredRows, fla
       <DashboardTabs lang={lang} value={tab} onChange={onChangeTab} issueCount={flaggedCount} endSlot={endSlot} />
       <Collapse in={!collapsed} timeout={reducedMotion ? 0 : 200} id={regionId}>
         <Box sx={{ display: 'grid', gap: density.tabGap, pt: density.tabGap }}>
-          <SummaryCards rows={filteredRows} totalRows={rows.length} flaggedCount={flaggedCount} lang={lang} loading={loading} onOpenIssues={onOpenIssues} />
+          {/* The map tab fits one page: its height goes to the drawing (counts are in its toolbar and the filter bar). */}
+          {tab !== 'map' && <SummaryCards rows={filteredRows} totalRows={rows.length} flaggedCount={flaggedCount} lang={lang} loading={loading} onOpenIssues={onOpenIssues} />}
           <FilterBar lang={lang} rows={rows} filteredCount={filteredRows.length} value={filters} onChange={onChangeFilters} onReset={onReset} />
         </Box>
       </Collapse>

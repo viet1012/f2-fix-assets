@@ -1,14 +1,21 @@
 import { alpha, Box, ButtonBase, Tooltip } from '@mui/material'
-import { Fragment } from 'react'
+import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react'
+import type { MachinePosition } from '../../data/machinePositions'
 import type { MapArea } from '../../data/mapData'
 import type { Lang } from '../../types/fixedAsset'
-import { MapScene, uprightTransform } from './MapScene'
+import { EXPLORE_ZOOM_STEPS, MapScene, uprightTransform } from './MapScene'
 
 export interface MapZone {
   code: string
   x: number
   y: number
   count: number
+}
+
+export interface MapMachine extends MachinePosition {
+  /** Asset name; undefined when no asset row matches (not in the data, or filtered out). */
+  name?: string
+  matched: boolean
 }
 
 interface Props {
@@ -24,10 +31,21 @@ interface Props {
   rotationDeg?: number
   selectedZone: string
   onSelectZone: (code: string) => void
+  /** Machine outlines at their real position (same % space as zones); drawn above the areas, under the badges. */
+  machines?: readonly MapMachine[]
+  selectedMachine?: string
+  onSelectMachine?: (code: string) => void
+  /** Extra buttons at the end of the zoom bar. */
+  zoomActions?: ReactNode
 }
 
 const AREA_BLUE = '#2563eb'
 const NO_AREAS: readonly MapArea[] = []
+const NO_MACHINES: readonly MapMachine[] = []
+/** Machine colours: fixed, because the drawing underneath is always white. */
+export const MACHINE_COLORS = { matched: '#059669', unmatched: '#64748b', selected: '#ea580c' } as const
+/** Machine codes are readable from this zoom on; below it only the selected machine is labelled. */
+const MACHINE_LABEL_ZOOM = 2
 /** TEMPORARY: visual debug for area boundaries (stronger outlines + A1..A11 labels). Set to false for production. */
 const SHOW_AREA_DEBUG = false
 const MARKER_BLUE = '#1d4ed8'
@@ -58,8 +76,18 @@ function isAreaSelected(area: MapArea, selectedZone: string) {
   return selectedZone === area.code || selectedZone.startsWith(`${area.code}-`)
 }
 
-export function FloorMap({ lang, title, imageData, imgW, imgH, zones, areas = NO_AREAS, rotationDeg = 0, selectedZone, onSelectZone }: Props) {
+const outlinePath = (outlines: number[][][]) =>
+  outlines.map((ring) => `M${ring.map(([x, y]) => `${x} ${y}`).join('L')}Z`).join('')
+
+export function FloorMap({ lang, title, imageData, imgW, imgH, zones, areas = NO_AREAS, rotationDeg = 0, selectedZone, onSelectZone, machines = NO_MACHINES, selectedMachine = '', onSelectMachine, zoomActions }: Props) {
   const vi = lang === 'vi'
+  const [zoomIndex, setZoomIndex] = useState(0)
+  const labelAll = EXPLORE_ZOOM_STEPS[zoomIndex] >= MACHINE_LABEL_ZOOM
+  const selectedLabelRef = useRef<HTMLDivElement>(null)
+  // A machine picked in the side list may be outside the zoomed viewport: bring it into view.
+  useEffect(() => {
+    if (selectedMachine) selectedLabelRef.current?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+  }, [selectedMachine])
   /** Keeps badge/label text upright inside a rotated scene (their positions still rotate with it). */
   const uprightText = uprightTransform(rotationDeg)
   const hasSelection = selectedZone !== ''
@@ -74,6 +102,10 @@ export function FloorMap({ lang, title, imageData, imgW, imgH, zones, areas = NO
       imgW={imgW}
       imgH={imgH}
       rotationDeg={rotationDeg}
+      fit="contain"
+      explore
+      zoomActions={zoomActions}
+      onViewChange={(v) => setZoomIndex(v.zoomIndex)}
       sceneSx={{
         // Area layer: viewBox 0-100 stretched over the image box = the markers' % coordinate space.
         '& .map-areas': { pointerEvents: 'none' },
@@ -113,9 +145,37 @@ export function FloorMap({ lang, title, imageData, imgW, imgH, zones, areas = NO
         // Soft halo drawn just under the selected outline (a wide translucent stroke; works in every browser).
         '& .map-areas polygon.area-glow': { pointerEvents: 'none', fill: 'none', stroke: AREA_BLUE, strokeOpacity: 0.18, strokeWidth: 7, transition: 'none' },
         '& .map-areas polygon[data-selected="true"]': { fill: alpha(AREA_BLUE, 0.14), stroke: SELECT_BLUE, strokeOpacity: 1, strokeWidth: 3.2 },
+        '& .map-machine': {
+          pointerEvents: 'all',
+          cursor: 'pointer',
+          fill: alpha(MACHINE_COLORS.matched, 0.22),
+          stroke: MACHINE_COLORS.matched,
+          strokeWidth: 1.3,
+          strokeLinejoin: 'round',
+          vectorEffect: 'non-scaling-stroke',
+        },
+        '& .map-machine[data-matched="false"]': { fill: alpha(MACHINE_COLORS.unmatched, 0.1), stroke: MACHINE_COLORS.unmatched, strokeDasharray: '3 2' },
+        '& .map-machine:hover': { strokeWidth: 2.6 },
+        '& .map-machine[data-selected="true"]': { fill: alpha(MACHINE_COLORS.selected, 0.4), stroke: MACHINE_COLORS.selected, strokeWidth: 3, strokeDasharray: 'none' },
+        '& .machine-label': {
+          position: 'absolute',
+          transform: `translate(-50%, -50%)${uprightText}`,
+          px: '2px',
+          borderRadius: '3px',
+          fontSize: 9,
+          fontWeight: 700,
+          lineHeight: '11px',
+          color: '#064e3b',
+          bgcolor: 'rgba(255,255,255,0.85)',
+          whiteSpace: 'nowrap',
+          pointerEvents: 'none',
+          userSelect: 'none',
+        },
+        '& .machine-label[data-matched="false"]': { color: '#475569' },
+        '& .machine-label[data-selected="true"]': { zIndex: 6, px: '5px', fontSize: 11, lineHeight: '18px', color: '#fff', bgcolor: MACHINE_COLORS.selected, boxShadow: '0 2px 6px rgba(15,23,42,.35)' },
       }}
       // Mouse shortcut only; the markers above remain the keyboard-accessible way to select a zone.
-      svg={areas.length > 0 ? (
+      svg={areas.length > 0 || machines.length > 0 ? (
         <>
           {/* SVG paints in DOM order: non-selected first, selected area (and its halo) last = on top. */}
           {[...areas.filter((a) => !isAreaSelected(a, selectedZone)), ...areas.filter((a) => isAreaSelected(a, selectedZone))].map((a) => {
@@ -130,6 +190,19 @@ export function FloorMap({ lang, title, imageData, imgW, imgH, zones, areas = NO
               </Fragment>
             )
           })}
+          {[...machines.filter((m) => m.code !== selectedMachine), ...machines.filter((m) => m.code === selectedMachine)].map((m) => (
+            <path
+              key={`machine-${m.code}`}
+              className="map-machine"
+              data-machine={m.code}
+              data-matched={m.matched}
+              data-selected={m.code === selectedMachine}
+              d={outlinePath(m.outlines)}
+              onClick={() => onSelectMachine?.(m.code)}
+            >
+              <title>{m.name ? `${m.code} · ${m.name}` : m.code}</title>
+            </path>
+          ))}
         </>
       ) : undefined}
       svgProps={{ className: SHOW_AREA_DEBUG ? 'map-areas area-debug' : 'map-areas', 'aria-hidden': true, focusable: 'false' }}
@@ -139,6 +212,19 @@ export function FloorMap({ lang, title, imageData, imgW, imgH, zones, areas = NO
         const c = areaCenter(a)
         return <Box key={`label-${a.code}`} className="area-debug-label" aria-hidden sx={{ left: `${c.x}%`, top: `${c.y}%` }}>{a.code}</Box>
       })}
+      {machines.filter((m) => labelAll || m.code === selectedMachine).flatMap((m) => m.centers.map(([x, y], i) => (
+        <Box
+          key={`machine-label-${m.code}-${i}`}
+          ref={m.code === selectedMachine && i === 0 ? selectedLabelRef : undefined}
+          className="machine-label"
+          data-matched={m.matched}
+          data-selected={m.code === selectedMachine}
+          aria-hidden
+          style={{ left: `${x}%`, top: `${y}%` }}
+        >
+          {m.code}{m.uncertain ? '?' : ''}
+        </Box>
+      )))}
       {zones.map((z) => {
         const active = selectedZone === z.code
         const empty = z.count === 0

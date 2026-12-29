@@ -86,6 +86,16 @@ describe('DashboardControls', () => {
     expect(screen.queryByText('Bộ lọc không áp dụng cho tab này')).toBeNull()
   })
 
+  it('map tab: no summary cards (the drawing gets their height), the filters stay', () => {
+    const { rerenderTab } = setup()
+    expect(screen.getByText('Tổng giá trị')).toBeTruthy()
+    rerenderTab('map')
+    expect(screen.queryByText('Tổng giá trị')).toBeNull()
+    expect(screen.getByRole('textbox', { name: 'Tìm kiếm' })).toBeTruthy()
+    rerenderTab('table')
+    expect(screen.getByText('Tổng giá trị')).toBeTruthy()
+  })
+
   it('persists the choice and reads it back', () => {
     const first = setup()
     fireEvent.click(toggleBtn())

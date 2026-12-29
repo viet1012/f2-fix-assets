@@ -1,9 +1,11 @@
 import { Box, Chip, Divider, IconButton, List, ListItem, ListItemButton, ListItemText, Stack, Tooltip, Typography } from '@mui/material'
 import CloseRounded from '@mui/icons-material/CloseRounded'
+import PlaceOutlined from '@mui/icons-material/PlaceOutlined'
 import TouchAppOutlined from '@mui/icons-material/TouchAppOutlined'
 import type { FixedAsset, Lang } from '../../types/fixedAsset'
 import { glassIconButton } from '../../theme/liquidGlass'
 import { formatMoney } from '../../utils/fixedAsset'
+import { mainMachineCode } from '../../utils/machinePosition'
 import { EmptyState } from '../common/States'
 import type { MapZone } from './FloorMap'
 
@@ -13,11 +15,14 @@ interface Props {
   rows: FixedAsset[]
   zones: MapZone[]
   onSelectZone: (code: string) => void
+  /** Machine codes drawn on this layout: their rows get a "show on map" button. */
+  drawnCodes: ReadonlySet<string>
+  onLocateMachine: (code: string) => void
 }
 
 const LIST_LIMIT = 100
 
-export function ZoneDetailPanel({ lang, zone, rows, zones, onSelectZone }: Props) {
+export function ZoneDetailPanel({ lang, zone, rows, zones, onSelectZone, drawnCodes, onLocateMachine }: Props) {
   const vi = lang === 'vi'
 
   if (!zone) {
@@ -78,7 +83,18 @@ export function ZoneDetailPanel({ lang, zone, rows, zones, onSelectZone }: Props
         <>
           <List dense disablePadding sx={{ flex: 1, minHeight: 0, overflow: 'auto' }}>
             {rows.slice(0, LIST_LIMIT).map((r) => (
-              <ListItem key={r.code} divider sx={{ display: 'block', py: 0.75 }}>
+              <ListItem
+                key={r.code}
+                divider
+                sx={{ display: 'block', py: 0.75 }}
+                secondaryAction={drawnCodes.has(mainMachineCode(r.code)) ? (
+                  <Tooltip title={vi ? 'Xem vị trí trên sơ đồ' : 'Show on map'}>
+                    <IconButton size="small" edge="end" aria-label={`${vi ? 'Xem vị trí' : 'Locate'} ${r.code}`} onClick={() => onLocateMachine(mainMachineCode(r.code))}>
+                      <PlaceOutlined fontSize="small" />
+                    </IconButton>
+                  </Tooltip>
+                ) : undefined}
+              >
                 <Typography variant="body2" sx={{ fontWeight: 700, fontFamily: 'ui-monospace, Consolas, monospace', fontSize: '0.78rem' }}>{r.code}</Typography>
                 <Typography variant="body2" sx={{ lineHeight: 1.35 }}>{r.name}</Typography>
                 <Typography variant="caption" color="text.secondary">{r.pic} · {formatMoney(r.cost)}</Typography>

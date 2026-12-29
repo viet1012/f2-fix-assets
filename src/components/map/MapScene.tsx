@@ -1,4 +1,4 @@
-import { alpha, Box, IconButton, Stack, Tooltip, Typography, type SxProps, type Theme } from '@mui/material'
+import { alpha, Box, Button, IconButton, Menu, MenuItem, Stack, Tooltip, Typography, type SxProps, type Theme } from '@mui/material'
 import AddRounded from '@mui/icons-material/AddRounded'
 import FitScreenOutlined from '@mui/icons-material/FitScreenOutlined'
 import RemoveRounded from '@mui/icons-material/RemoveRounded'
@@ -7,6 +7,12 @@ import type { Lang } from '../../types/fixedAsset'
 import { glassFloating, glassLens, glassRadius, px } from '../../theme/liquidGlass'
 
 export const ZOOM_STEPS = [1, 1.25, 1.5, 2, 2.5, 3]
+/** Steps of an `explore` scene: the same ones, then closer (the drawings hold 3-4x the frame's pixels). */
+export const EXPLORE_ZOOM_STEPS = [...ZOOM_STEPS, 4, 6]
+/** Wheel zoom: accumulated deltaY per zoom step (one mouse notch is about 100; a trackpad pinch sends many small ones). */
+const WHEEL_STEP = 60
+/** A mouse press moving less than this many px is a click, not a drag. */
+const DRAG_START = 4
 
 /** Zoom step and scroll position (0-1 of the scrollable range on each axis); shareable between scenes. */
 export interface MapView {
@@ -138,6 +144,13 @@ interface Props {
   scrollSync?: ScrollSyncGroup
   /** Rendered width in px of the (unrotated) scene box, reported on resize (changes of 1px or more only). */
   onSceneWidth?: (width: number) => void
+  /**
+   * Map-style navigation: the wheel zooms at the pointer (at 100%, scrolling down moves the page on), dragging with the mouse pans, the percentage opens a menu
+   * of EXPLORE_ZOOM_STEPS, and zooming keeps the point under the pointer (or the centre) in place.
+   */
+  explore?: boolean
+  /** Extra buttons at the end of the zoom bar. */
+  zoomActions?: ReactNode
 }
 
 /**
@@ -150,11 +163,13 @@ function RotationFrame({ quarterTurn, width, imgW, imgH, children }: { quarterTu
 }
 
 /** Zoomable, optionally rotated layout image with an SVG layer (viewBox 0-100) and HTML overlays on top. */
-export function MapScene({ lang, title, imageData, imgW, imgH, rotationDeg = 0, sceneSx, svg, svgProps, children, overlay, fit = 'width', view: viewProp, onViewChange, scrollSync, onSceneWidth }: Props) {
+export function MapScene({ lang, title, imageData, imgW, imgH, rotationDeg = 0, sceneSx, svg, svgProps, children, overlay, fit = 'width', view: viewProp, onViewChange, scrollSync, onSceneWidth, explore = false, zoomActions }: Props) {
   const vi = lang === 'vi'
   const [localZoom, setLocalZoom] = useState(viewProp?.zoomIndex ?? DEFAULT_MAP_VIEW.zoomIndex)
   const zoomIndex = viewProp ? viewProp.zoomIndex : localZoom
-  const zoom = ZOOM_STEPS[zoomIndex]
+  const steps = explore ? EXPLORE_ZOOM_STEPS : ZOOM_STEPS
+  const zoom = steps[zoomIndex]
+  const [zoomMenu, setZoomMenu] = useState<HTMLElement | null>(null)
   const rootRef = useRef<HTMLDivElement>(null)
   const viewportRef = useRef<HTMLDivElement>(null)
   const sceneRef = useRef<HTMLDivElement>(null)
@@ -164,9 +179,18 @@ export function MapScene({ lang, title, imageData, imgW, imgH, rotationDeg = 0, 
   const latest = useRef({ zoomIndex, onViewChange })
   latest.current = { zoomIndex, onViewChange }
 
-  const setZoomIndex = (update: (i: number) => number) => {
-    const next = update(zoomIndex)
+  /** Scene point (0-1 of the displayed scene) to put back at a screen position once the new zoom is laid out. */
+  const anchor = useRef<{ x: number; y: number; clientX: number; clientY: number } | null>(null)
+
+  const setZoomIndex = (update: (i: number) => number, at?: { clientX: number; clientY: number }) => {
+    const next = Math.min(steps.length - 1, Math.max(0, update(zoomIndex)))
     if (next === zoomIndex) return
+    if (explore && viewportRef.current && sceneRef.current) {
+      const v = viewportRef.current.getBoundingClientRect()
+      const s = sceneRef.current.getBoundingClientRect()
+      const { clientX, clientY } = at ?? { clientX: v.left + v.width / 2, clientY: v.top + v.height / 2 }
+      if (s.width > 0 && s.height > 0) anchor.current = { x: (clientX - s.left) / s.width, y: (clientY - s.top) / s.height, clientX, clientY }
+    }
     if (!viewProp) setLocalZoom(next)
     onViewChange?.({ zoomIndex: next, scrollX: fraction.current.x, scrollY: fraction.current.y })
   }
@@ -174,8 +198,83 @@ export function MapScene({ lang, title, imageData, imgW, imgH, rotationDeg = 0, 
   // Mount and zoom change: back to the remembered fraction before paint (no jump, not echoed to the sync group).
   useLayoutEffect(() => {
     const el = viewportRef.current
+    const at = anchor.current
+    anchor.current = null
+    if (el && at && sceneRef.current) {
+      const s = sceneRef.current.getBoundingClientRect()
+      el.scrollLeft += s.left + at.x * s.width - at.clientX
+      el.scrollTop += s.top + at.y * s.height - at.clientY
+      fraction.current = fractionOf(el)
+      return
+    }
     if (el && applyScrollFraction(el, fraction.current)) scrollSync?.markProgrammatic(el)
   }, [zoomIndex, scrollSync])
+
+  const zoomBy = useRef(setZoomIndex)
+  zoomBy.current = setZoomIndex
+  // Explore: wheel zoom and mouse panning (native listeners: the wheel one must not be passive).
+  useEffect(() => {
+    const el = viewportRef.current
+    if (!el || !explore) return
+    let wheel = 0
+    const onWheel = (e: WheelEvent) => {
+      const pinch = e.ctrlKey || e.metaKey
+      if (e.shiftKey && !pinch) return // sideways scroll
+      // Nothing left to zoom out: let the page scroll, or the pointer would be stuck over the map.
+      if (!pinch && e.deltaY > 0 && latest.current.zoomIndex === 0) return
+      e.preventDefault()
+      if (Math.sign(e.deltaY) !== Math.sign(wheel)) wheel = 0
+      wheel += e.deltaMode === 0 ? e.deltaY : e.deltaY * 33 // lines -> px
+      if (Math.abs(wheel) < WHEEL_STEP) return
+      const step = wheel < 0 ? 1 : -1
+      wheel = 0
+      zoomBy.current((i) => i + step, e)
+    }
+    let press: { x: number; y: number; left: number; top: number } | null = null
+    let dragged = false
+    const onDown = (e: PointerEvent) => {
+      if (e.button !== 0 || e.pointerType !== 'mouse') return // touch already pans natively
+      const box = el.getBoundingClientRect()
+      const onScrollbar = el.clientWidth > 0 && (e.clientX > box.left + el.clientWidth || e.clientY > box.top + el.clientHeight)
+      if (!onScrollbar) press = { x: e.clientX, y: e.clientY, left: el.scrollLeft, top: el.scrollTop }
+    }
+    const onUp = () => {
+      press = null
+      el.classList.remove('is-panning')
+      // The click that ends a drag comes right after this event; later clicks count again.
+      window.setTimeout(() => { dragged = false })
+    }
+    const onMove = (e: PointerEvent) => {
+      if (!press) return
+      if (e.buttons === 0) return onUp() // released outside the window
+      const dx = e.clientX - press.x
+      const dy = e.clientY - press.y
+      if (!dragged && Math.hypot(dx, dy) < DRAG_START) return
+      dragged = true
+      el.classList.add('is-panning')
+      el.scrollLeft = press.left - dx
+      el.scrollTop = press.top - dy
+    }
+    const onClick = (e: MouseEvent) => {
+      if (!dragged) return
+      e.stopPropagation()
+      e.preventDefault()
+    }
+    el.addEventListener('wheel', onWheel, { passive: false })
+    el.addEventListener('pointerdown', onDown)
+    el.addEventListener('click', onClick, true)
+    window.addEventListener('pointermove', onMove)
+    window.addEventListener('pointerup', onUp)
+    window.addEventListener('pointercancel', onUp)
+    return () => {
+      el.removeEventListener('wheel', onWheel)
+      el.removeEventListener('pointerdown', onDown)
+      el.removeEventListener('click', onClick, true)
+      window.removeEventListener('pointermove', onMove)
+      window.removeEventListener('pointerup', onUp)
+      window.removeEventListener('pointercancel', onUp)
+    }
+  }, [explore])
 
   // Scroll: a passive native listener, no React state. Sync partner, "is-scrolling" class, report once stopped.
   useEffect(() => {
@@ -264,17 +363,40 @@ export function MapScene({ lang, title, imageData, imgW, imgH, rotationDeg = 0, 
       >
         <Tooltip title={vi ? 'Thu nhỏ' : 'Zoom out'}>
           <span>
-            <IconButton size="small" aria-label={vi ? 'Thu nhỏ' : 'Zoom out'} disabled={zoomIndex === 0} onClick={() => setZoomIndex((i) => Math.max(0, i - 1))}>
+            <IconButton size="small" aria-label={vi ? 'Thu nhỏ' : 'Zoom out'} disabled={zoomIndex === 0} onClick={() => setZoomIndex((i) => i - 1)}>
               <RemoveRounded fontSize="small" />
             </IconButton>
           </span>
         </Tooltip>
-        <Typography variant="caption" sx={{ alignSelf: 'center', minWidth: 40, textAlign: 'center', fontVariantNumeric: 'tabular-nums' }} aria-live="polite">
-          {Math.round(zoom * 100)}%
-        </Typography>
+        {explore ? (
+          <Tooltip title={vi ? 'Chọn mức zoom. Lăn chuột để zoom, giữ chuột kéo để di chuyển' : 'Pick a zoom level. Scroll to zoom, drag to pan'}>
+            <Button
+              size="small"
+              color="inherit"
+              aria-label={vi ? `Mức zoom: ${Math.round(zoom * 100)}%` : `Zoom level: ${Math.round(zoom * 100)}%`}
+              aria-haspopup="menu"
+              aria-expanded={zoomMenu !== null}
+              onClick={(e) => setZoomMenu(e.currentTarget)}
+              sx={{ minWidth: 48, px: 0.5, py: 0, fontSize: 12, fontWeight: 600, fontVariantNumeric: 'tabular-nums' }}
+            >
+              {Math.round(zoom * 100)}%
+            </Button>
+          </Tooltip>
+        ) : (
+          <Typography variant="caption" sx={{ alignSelf: 'center', minWidth: 40, textAlign: 'center', fontVariantNumeric: 'tabular-nums' }} aria-live="polite">
+            {Math.round(zoom * 100)}%
+          </Typography>
+        )}
+        <Menu anchorEl={zoomMenu} open={zoomMenu !== null} onClose={() => setZoomMenu(null)}>
+          {steps.map((s, i) => (
+            <MenuItem key={s} dense selected={i === zoomIndex} onClick={() => { setZoomMenu(null); setZoomIndex(() => i) }}>
+              {Math.round(s * 100)}%{i === 0 ? (vi ? ' · Vừa khung' : ' · Fit') : ''}
+            </MenuItem>
+          ))}
+        </Menu>
         <Tooltip title={vi ? 'Phóng to' : 'Zoom in'}>
           <span>
-            <IconButton size="small" aria-label={vi ? 'Phóng to' : 'Zoom in'} disabled={zoomIndex === ZOOM_STEPS.length - 1} onClick={() => setZoomIndex((i) => Math.min(ZOOM_STEPS.length - 1, i + 1))}>
+            <IconButton size="small" aria-label={vi ? 'Phóng to' : 'Zoom in'} disabled={zoomIndex === steps.length - 1} onClick={() => setZoomIndex((i) => i + 1)}>
               <AddRounded fontSize="small" />
             </IconButton>
           </span>
@@ -286,6 +408,7 @@ export function MapScene({ lang, title, imageData, imgW, imgH, rotationDeg = 0, 
             </IconButton>
           </span>
         </Tooltip>
+        {zoomActions}
       </Stack>
 
       {/* Scroll viewport */}
@@ -299,6 +422,7 @@ export function MapScene({ lang, title, imageData, imgW, imgH, rotationDeg = 0, 
           // Repaints while scrolling stay inside the viewport (it already clips its content).
           contain: 'paint',
           ...(fit === 'contain' ? { containerType: 'size' } : {}),
+          ...(explore ? { cursor: 'grab', userSelect: 'none', '&.is-panning, &.is-panning *': { cursor: 'grabbing !important' } } : {}),
           p: 2,
           display: 'flex',
           bgcolor: theme.palette.mode === 'dark' ? alpha('#ffffff', 0.03) : '#f8fafc',
@@ -331,8 +455,9 @@ export function MapScene({ lang, title, imageData, imgW, imgH, rotationDeg = 0, 
                       ...(rotation ? { transform: `rotate(${rotation}deg)` } : {}),
                     }),
                 transformOrigin: 'center center',
-                // Own compositing layer: scrolling moves it instead of repainting the drawing + SVG.
-                willChange: 'transform',
+                // Own compositing layer: scrolling moves it instead of repainting the drawing + SVG. Not when the whole
+                // image fits (nothing to scroll): a layer at a fractional position is resampled, which softens thin lines.
+                willChange: fit === 'contain' && zoom === 1 ? 'auto' : 'transform',
                 aspectRatio: `${imgW} / ${imgH}`,
                 bgcolor: '#ffffff',
                 borderRadius: 1,
